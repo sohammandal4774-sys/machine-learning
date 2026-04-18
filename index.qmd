@@ -1,0 +1,938 @@
+---
+title: "Student Spending Behavior: Predicting Financial Outcomes Using Machine Learning"
+listing:
+  contents: posts
+  sort: "date desc"
+  type: default
+  categories: true
+  sort-ui: false
+  filter-ui: false
+page-layout: full
+title-block-banner: true
+---
+
+# Project Overview
+
+## Project Name
+
+**Student Spending Behavior: Predicting Financial Outcomes Using Machine Learning**
+
+## Core Motivation & Objective
+
+Students frequently face financial stress, including running out of money mid-month, overspending early in the month, or struggling to distinguish between essential and impulsive expenditure. This project seeks to understand and model these behavioral patterns using machine learning, with the goal of identifying which spending habits most strongly predict financial distress.
+
+The dataset was collected through a primary survey distributed to students across institutions (150 responses), capturing 26 variables related to spending habits, allowance ranges, budgeting behavior, lifestyle choices, and payment patterns.
+
+**This analysis compares Logistic Regression and Random Forest** across two classification problems to tackle the following predictions:
+
+a.  **Model 1: Hosteler Classification:** Can we predict whether a student is a hosteler or non-hosteler based on their spending behavior and lifestyle patterns? Logistic Regression and Random Forest are compared using 5-Fold Stratified Repeated CV, and the better model is selected.
+b.  **Model 2: Ran Out Classification:** Can we predict whether a student will run out of money by month-end, using a newly engineered feature *(week1_proportion*, the proportion of monthly budget spent in the first week)? Again, Logistic Regression and Random Forest are compared.
+
+**Workflow:**
+
+1.  Loading, cleaning, and munging the data
+2.  Engineering the week1_proportion feature from two existing survey columns
+3.  Splitting 70/30 into Train and Test sets; the test set goes into a vault
+4.  Conducting all Exploratory Data Analysis (EDA) strictly on the training set to prevent data leakage
+5.  Running 5-Fold Stratified Repeated CV on the training set for model selection and hyperparameter tuning
+6.  Evaluating both final models on the held-out test set
+
+**Dataset Source:** Primary survey data collected via Google Forms, April 2026. 150 responses across student communities at Srishti Manipal Institute and other institutions.
+
+## 1. Setting up R Packages
+
+```{r}
+#| label: setup
+#| echo: false
+# SETUP CHUNK - LIBRARIES
+
+library(tidyverse)        # data wrangling and ggplot2
+library(ggformula)        # formula-based plotting
+library(skimr)            # rich summary statistics
+library(janitor)          # clean column names
+library(naniar)           # missing value analysis
+library(ggplot2)          # data visualization
+library(readr)            # reading CSV files
+library(rsample)          # train/test splitting
+library(randomForest)     # random forest models
+library(caret)            # cross-validation and hyperparameter tuning
+library(nnet)             # multinomial/binomial logistic regression via caret
+library(corrplot)         # correlation matrix visualization
+```
+
+## 2. Loading the Dataset
+
+```{r}
+student_df <- read_csv("C:/Users/Soham Shankar Mandal/Desktop/machine learning - Sem  4/A3_moneyball_student_spending_Soham/A3_dataset__moneyball_student_spending.csv")
+```
+
+## 3. Initial Data Inspection
+
+### a. Basic Dimensions
+
+```{r}
+dim(student_df)
+```
+
+```{r}
+nrow(student_df)
+ncol(student_df)
+```
+
+### b. Structure and Types
+
+```{r}
+str(student_df)
+```
+
+```{r}
+glimpse(student_df)
+```
+
+```{r}
+skimr::skim(student_df)
+```
+
+### c. First and Last Few Rows
+
+```{r}
+head(student_df)
+```
+
+```{r}
+tail(student_df)
+```
+
+### d. Missing Value Check
+
+```{r}
+naniar::miss_var_summary(student_df)
+```
+
+# 4. Data Dictionary
+
+The dataset contains **150 observations**, **26 variables** and **8 NA values**, all derived from a primary student spending survey. Binary variables are encoded as 1 = Yes, 0 = No. Ordinal spending variables are stored as range strings and will be converted to numeric midpoints during feature engineering.
+
+| Variable | Type | Role | Description |
+|------------------|------------------|------------------|------------------|
+| `Hosteler` | Binary (0/1) | Model 1 Response (Y) | Whether the student lives in a hostel. 1 = Yes, 0 = No (non hosteler). |
+| `Monthly_Allowance` | Categorical (range) | Predictor (X) | Monthly allowance bracket. |
+| `Extra_Income` | Binary (0/1) | Predictor (X) | Has income beyond allowance. |
+| `Ran_Out_of_Money` | Binary (0/1) | Model 2 Response (Y) | Ran out of money before month-end. 1 = Yes, 0 = No. |
+| `Sets_Budget` | Binary (0/1) | Predictor (X) | Sets a monthly budget. |
+| `Tracks_Expenses` | Binary (0/1) | Predictor (X) | Actively tracks day-to-day expenses. |
+| `Saves_Regularly` | Binary (0/1) | Predictor (X) | Saves a portion of monthly allowance regularly. |
+| `Fin_Stressed_Wk3` | Binary (0/1) | Predictor (X) | Feels financially stressed by week 3 of the month. |
+| `Total_Spend_LastMonth` | Categorical (range) | Predictor (X) | Total spending last month (INR range). |
+| `Spend_Week1` | Categorical (range) | Predictor (X) | Spending in the first week of last month (INR range). |
+| `Eating_Out_PerWeek` | Numeric (ordinal) | Predictor (X) | Times eating out per week (1 to 4 scale). |
+| `Paid_Subscriptions` | Numeric (count) | Predictor (X) | Number of paid digital subscriptions. |
+| `Splits_Bills` | Binary (0/1) | Predictor (X) | Usually splits bills with friends. |
+| `Borrows_from_Friends` | Binary (0/1) | Predictor (X) | Borrows money from friends before month-end. |
+| `Transport_to_College` | Binary (0/1) | Predictor (X) | Spends on transport to college daily. |
+| `Impulse_Purchases_1to5` | Ordinal (1 to 5) | Predictor (X) | Impulse buying frequency. 1 = Rarely, 5 = Very frequently. |
+| `StressBoredom_Spending_1to5` | Ordinal (1 to 5) | Predictor (X) | Tendency to spend more when stressed/bored. |
+| `Spend_DailyErrands` | Binary (0/1) | Predictor (X) | Primary spend category: daily errands. |
+| `Spend_Entertainment` | Binary (0/1) | Predictor (X) | Primary spend category: entertainment. |
+| `Spend_FoodEatingOut` | Binary (0/1) | Predictor (X) | Primary spend category: food and eating out. |
+| `Spend_Grocery` | Binary (0/1) | Predictor (X) | Primary spend category: groceries. |
+| `Spend_ShoppingClothes` | Binary (0/1) | Predictor (X) | Primary spend category: shopping and clothes. |
+| `Spend_Transport` | Binary (0/1) | Predictor (X) | Primary spend category: transport. |
+| `UPI_Mixed` | Binary (0/1) | Predictor (X) | Uses a mix of UPI and cash. |
+| `UPI_Cash` | Binary (0/1) | Predictor (X) | Uses primarily cash. |
+| `UPI_Digital` | Binary (0/1) | Predictor (X) | Uses primarily UPI/digital payments. |
+
+# 5. Data Cleaning, Munging and Feature Engineering
+
+## 5a. Handle Missing Values
+
+```{r}
+# There are 8 NAs spread across a few columns.
+# na.roughfix() imputes median for numeric and mode for factors; this preserves all 150 rows rather than dropping them.
+
+student_df <- student_df %>%
+  mutate(across(where(is.character), as.factor)) # Converts all character columns to factors in a single step.
+
+student_df <- na.roughfix(student_df)
+
+naniar::miss_var_summary(student_df)
+```
+
+## 5b. Convert Response Variables to Factors
+
+```{r}
+# Hosteler and Ran_Out_of_Money must be factors for classification.
+
+student_df$Hosteler <- factor(student_df$Hosteler,
+                               levels = c(0, 1),
+                               labels = c("No", "Yes"))
+
+student_df$Ran_Out_of_Money <- factor(student_df$Ran_Out_of_Money,
+                                       levels = c(0, 1),
+                                       labels = c("No", "Yes"))
+
+table(student_df$Hosteler)
+```
+
+```{r}
+table(student_df$Ran_Out_of_Money)
+```
+
+**Note:**
+
+`Hosteler` and `Ran_Out_of_Money` are stored as 0/1 in the CSV. Since they are response variables, `caret` internally generates class probability columns using their factor levels as column names, and 0/1 are not valid R variable names. The code above converts these columns to labeled factors ("Yes"/"No") to avoid this error.
+
+## 5c. Feature Engineering
+
+The survey asked two spending questions as ordinal ranges. We convert each to a numeric midpoint, then divide to get the proportion of budget spent in week 1.
+
+```{r}
+# Step 1: Convert Spend_Week1 range to numeric midpoint
+student_df$week1_midpoint <- case_when(
+  student_df$Spend_Week1 == "Below \u20b91,000"         ~ 500,
+  student_df$Spend_Week1 == "\u20b91,000 to \u20b92,500" ~ 1750,
+  student_df$Spend_Week1 == "\u20b92,500 to \u20b95,000" ~ 3750,
+  student_df$Spend_Week1 == "\u20b95,000 to \u20b98,000" ~ 6500,
+  student_df$Spend_Week1 == "Above \u20b98,000"          ~ 10000,
+  TRUE ~ NA_real_
+)
+
+# "\u20b9" is the Unicode code for the INR symbol: "₹"
+```
+
+```{r}
+# Step 2: Convert Total_Spend_LastMonth range to numeric midpoint
+
+student_df$total_midpoint <- case_when(
+  student_df$Total_Spend_LastMonth == "Below \u20b93,000"         ~ 1500,
+  student_df$Total_Spend_LastMonth == "\u20b93,000 to \u20b96,000"  ~ 4500,
+  student_df$Total_Spend_LastMonth == "\u20b96,000 to \u20b910,000" ~ 8000,
+  student_df$Total_Spend_LastMonth == "\u20b910,000 to \u20b915,000"~ 12500,
+  student_df$Total_Spend_LastMonth == "Above \u20b915,000"       ~ 18000,
+  TRUE ~ NA_real_
+)
+
+# "\u20b9" is the Unicode code for the INR symbol: "₹"
+```
+
+```{r}
+# Step 3: Engineer week1_proportion = week1_midpoint / total_midpoint
+
+student_df$week1_proportion <- student_df$week1_midpoint / student_df$total_midpoint
+
+round(head(student_df$week1_proportion), 2)
+summary(student_df$week1_proportion)
+```
+
+This produces a value between 0 and 1 representing the fraction of a student's monthly budget consumed in the first week. A student who spent INR 1,750 in week 1 out of INR 8,000 total has a week1_proportion of 0.22 (22% gone by week 1). A student who spent INR 10,000 out of INR 18,000 has 0.56, meaning over half their budget is gone by week 1.
+
+## 5d. Encoding Monthly_Allowance to Numeric
+
+```{r}
+# Converting Monthly_Allowance to numeric midpoint
+
+student_df$allowance_midpoint <- case_when(
+  student_df$Monthly_Allowance == "Below \u20b95,000"         ~ 2500,
+  student_df$Monthly_Allowance == "\u20b95,000 to \u20b910,000"  ~ 7500,
+  student_df$Monthly_Allowance == "\u20b910,000 to \u20b920,000" ~ 15000,
+  student_df$Monthly_Allowance == "Above \u20b920,000"       ~ 25000,
+  TRUE ~ NA_real_
+)
+```
+
+```{r}
+# Drop original range columns (replaced by numeric midpoints) and week1_midpoint (intermediate step).
+# total_midpoint is retained as a predictor; it represents total monthly spending as a numeric value.
+
+student_df <- student_df %>%
+  select(-Monthly_Allowance, -Spend_Week1, -Total_Spend_LastMonth, -week1_midpoint)
+
+dim(student_df)
+names(student_df)
+```
+
+# 6. Train / Test Split
+
+We split **70% training, 30% testing**. The test set is put in a vault and only opened at the very end to evaluate both final models. All EDA, cross-validation, and tuning happens exclusively on the training set.
+
+```{r}
+set.seed(041126)
+split <- initial_split(student_df, prop = 0.70, strata = "Ran_Out_of_Money")
+
+train_data <- training(split)
+test_data  <- testing(split)
+```
+
+```{r}
+# Verifying class proportions are maintained after stratification
+round(prop.table(table(train_data$Hosteler)), 2)
+round(prop.table(table(test_data$Hosteler)), 2)
+
+round(prop.table(table(train_data$Ran_Out_of_Money)), 2)
+round(prop.table(table(test_data$Ran_Out_of_Money)), 2)
+```
+
+# 7. Exploratory Data Analysis (EDA) on Training Data
+
+**All EDA is conducted on `train_data`.** If we used the full dataset for visualizations or computed statistics, information from the test set would leak into our understanding of the data, leading to over-optimistic model evaluation. The test set must remain completely unseen.
+
+## 7a. Summary Statistics
+
+```{r}
+summary(train_data)
+```
+
+```{r}
+# Mean across continuous variables
+round(apply(train_data[, c("Eating_Out_PerWeek", "Paid_Subscriptions",
+                            "Impulse_Purchases_1to5", "StressBoredom_Spending_1to5",
+                            "week1_proportion", "allowance_midpoint")],
+            2, mean, na.rm = TRUE), 2)
+```
+
+```{r}
+# Standard deviation
+round(apply(train_data[, c("Eating_Out_PerWeek", "Paid_Subscriptions",
+                            "Impulse_Purchases_1to5", "StressBoredom_Spending_1to5",
+                            "week1_proportion", "allowance_midpoint")],
+            2, sd, na.rm = TRUE), 2)
+```
+
+```{r}
+table(train_data$Hosteler)
+table(train_data$Ran_Out_of_Money)
+```
+
+```{r}
+# Average allowance by hosteler status
+round(tapply(train_data$allowance_midpoint, train_data$Hosteler, mean, na.rm = TRUE), 2)
+# No = non hosteler, Yes = hosteler
+```
+
+## 7b. Distribution Plots (Histograms)
+
+### i. week1_proportion
+
+```{r}
+gf_histogram(~week1_proportion, data = train_data %>% filter(week1_proportion <= 1),
+             bins = 20,
+             fill = "steelblue",
+             color = "white") %>%
+  gf_labs(title = "Distribution of week1_proportion (Training Set)",
+          subtitle = "Proportion of monthly budget spent in the first week",
+          x = "week1_proportion",
+          y = "Count")
+```
+
+### ii. Impulse Buying Score
+
+```{r}
+gf_histogram(~Impulse_Purchases_1to5, data = train_data,
+             bins = 5,
+             fill = "mediumpurple",
+             color = "white") %>%
+  gf_labs(title = "Distribution of Impulse Buying Score (Training Set)",
+          x = "Impulse Buying Score (1 = Rarely, 5 = Very Frequently)",
+          y = "Count")
+```
+
+### iii. Stress and Boredom Spending Score
+
+```{r}
+gf_histogram(~StressBoredom_Spending_1to5, data = train_data,
+             bins = 5,
+             fill = "darkorange",
+             color = "white") %>%
+  gf_labs(title = "Distribution of Stress/Boredom Spending Score (Training Set)",
+          x = "Stress Spending Score (1 = Never, 5 = Almost Always)",
+          y = "Count")
+```
+
+### iv. Eating Out Per Week
+
+```{r}
+gf_histogram(~Eating_Out_PerWeek, data = train_data,
+             bins = 4,
+             fill = "seagreen",
+             color = "white") %>%
+  gf_labs(title = "Distribution of Eating Out Frequency (Training Set)",
+          x = "Times Eating Out Per Week",
+          y = "Count")
+```
+
+## 7c. Boxplots: Key Variables by Response Variable
+
+### i. week1_proportion by Ran Out Status
+
+```{r}
+gf_boxplot(week1_proportion ~ Ran_Out_of_Money, data = train_data,
+           fill = ~Ran_Out_of_Money,
+           alpha = 0.7) %>%
+  gf_labs(title = "week1_proportion by Ran Out Status (Training Set)",
+          x = "Ran Out of Money",
+          y = "Week 1 Spending Proportion") %>%
+  gf_lims(y = c(0, 1))
+```
+
+This plot relates to the core hypothesis of Model 2: students who ran out of money (Yes) show a slightly higher week1_proportion than those who did not (No), suggesting that early heavy spending is a contributing signal for financial distress. The difference is not dramatic, which is consistent with the later finding that *week1_proportion* works in combination with other variables rather than as a standalone predictor.
+
+### ii. Impulse Buying by Ran Out Status
+
+```{r}
+gf_boxplot(Impulse_Purchases_1to5 ~ Ran_Out_of_Money, data = train_data,
+           fill = ~Ran_Out_of_Money,
+           alpha = 0.7) %>%
+  gf_labs(title = "Impulse Buying Score by Ran Out Status (Training Set)",
+          x = "Ran Out of Money",
+          y = "Impulse Buying Score (1 to 5)")
+```
+
+### iii. Stress Spending by Ran Out Status
+
+```{r}
+gf_boxplot(StressBoredom_Spending_1to5 ~ Ran_Out_of_Money, data = train_data,
+           fill = ~Ran_Out_of_Money,
+           alpha = 0.7) %>%
+  gf_labs(title = "Stress/Boredom Spending by Ran Out Status (Training Set)",
+          x = "Ran Out of Money",
+          y = "Stress Spending Score (1 to 5)")
+```
+
+## 7d. Bar Charts
+
+### i. Hosteler Distribution
+
+```{r}
+gf_bar(~Hosteler, data = train_data,
+       fill = "steelblue",
+       color = "white") %>%
+  gf_labs(title = "Hosteler vs Non-Hosteler Distribution (Training Set)",
+          x = "Hosteler Status",
+          y = "Count")
+```
+
+### ii. Ran Out Distribution
+
+```{r}
+gf_bar(~Ran_Out_of_Money, data = train_data,
+       fill = "coral",
+       color = "white") %>%
+  gf_labs(title = "Ran Out of Money Distribution (Training Set)",
+          x = "Ran Out of Money",
+          y = "Count")
+```
+
+The class distribution is nearly perfectly balanced (53 No / 51 Yes for Ran_Out_of_Money).
+
+### iii. Transport to College by Hosteler Status
+
+```{r}
+gf_bar(~Transport_to_College, data = train_data,
+       fill = ~Hosteler) %>%
+  gf_labs(title = "Transport to College by Hosteler Status (Training Set)",
+          x = "Spends on Transport Daily",
+          y = "Count")
+```
+
+Non Hostelers almost exclusively spend on transport, while hostelers typically do not. This variable is expected to be the single strongest predictor of hosteler status in Model 1.
+
+## 7e. Correlation Matrix
+
+```{r}
+cor_matrix_train <- cor(train_data %>% select(where(is.numeric)), use = "complete.obs")
+
+corrplot(cor_matrix_train,
+         method  = "color",
+         type    = "upper",
+         tl.cex  = 0.55,
+         tl.col  = "black",
+         tl.srt  = 45,
+         cl.cex  = 0.6,
+         mar     = c(0, 0, 2, 0),
+         title   = "Correlation Matrix (Training Set Only)")
+```
+
+# 8. Model 1: Hosteler vs Non Hosteler Classification
+
+**Goal:** Predict whether a student is a hosteler (Yes) or Non Hosteler (No). We compare Logistic Regression against Random Forest using 5-Fold Stratified Repeated CV and select the better model.
+
+## 8a. Preparing Data for Model 1
+
+```{r}
+# Exclude the other response variable to avoid leakage
+train_m1 <- train_data %>% select(-Ran_Out_of_Money)
+test_m1  <- test_data  %>% select(-Ran_Out_of_Money)
+
+names(train_m1)
+```
+
+**Note:** `Ran_Out_of_Money` is excluded from Model 1 because it is the response variable of Model 2. Including it would give the model information it would not have in a real-world scenario, leading to artificially inflated accuracy.
+
+## 8b. 5-Fold Stratified Repeated CV: Model Selection
+
+We use Stratified Repeated K-Fold CV (K=5, repeated 3 times) to ensure each fold maintains class proportions and results are stable across multiple random splits.
+
+```{r}
+set.seed(041126)
+
+ctrl_1 <- trainControl(
+  method          = "repeatedcv",
+  number          = 5,
+  repeats         = 3,
+  classProbs      = TRUE,
+  summaryFunction = twoClassSummary,
+  verboseIter     = FALSE
+)
+```
+
+### Logistic Regression
+
+```{r}
+set.seed(041126)
+
+logit_cv_1 <- train(
+  Hosteler ~ .,
+  data      = train_m1,
+  method    = "glm",
+  family    = "binomial",
+  trControl = ctrl_1,
+  metric    = "ROC"
+)
+
+logit_cv_1
+```
+
+### Random Forest
+
+```{r}
+set.seed(041126)
+
+tune_grid_1 <- expand.grid(mtry = c(3, 5, 7, 9, 12, 15))
+
+rf_cv_1 <- train(
+  Hosteler ~ .,
+  data      = train_m1,
+  method    = "rf",
+  trControl = ctrl_1,
+  tuneGrid  = tune_grid_1,
+  ntree     = 500,
+  metric    = "ROC"
+)
+
+rf_cv_1
+```
+
+## 8c. Model Comparison: Logistic Regression vs Random Forest
+
+```{r}
+model_comparison_1 <- data.frame(
+  Model  = c("Logistic Regression", "Random Forest"),
+  CV_ROC = round(c(
+    max(logit_cv_1$results$ROC),
+    max(rf_cv_1$results$ROC)
+  ), 4)
+)
+
+model_comparison_1
+```
+
+The model with the higher Cross Validation ROC is selected as the final model for Model 1.
+
+## 8d. Final Model 1: Trained on Full Training Set
+
+```{r}
+set.seed(041126)
+
+rf_final_1 <- randomForest(
+  Hosteler ~ .,
+  data       = train_m1,
+  mtry       = 9,        # CV selected mtry = 9 (ROC = 0.8840)
+  ntree      = 500,
+  importance = TRUE
+)
+
+rf_final_1
+```
+
+**Note**
+
+**OOB Error:** The OOB (Out-Of-Bag) error estimates real-world error rate by testing each tree on the \~1/3 of training rows it never saw during training, Random Forest's built-in validation, no separate validation set required.
+
+```{r}
+varImpPlot(rf_final_1,
+           main  = "Variable Importance: Model 1 (Hosteler Classification)",
+           n.var = 10,
+           cex   = 0.7)
+
+# n.var limits the display to top 10 variables; cex = 0.7 shrinks text so labels do not overlap.
+```
+
+*Transport_to_College* is expected to rank highest here: Non hostelers spend on transport daily while hostelers do not.
+
+## 8e. Reduced Model 1: Top Important Variables Only
+
+Using only the top variables identified by the importance plot above to build a leaner model. This tests whether predictive power is preserved with fewer features.
+
+```{r}
+set.seed(041126)
+
+rf_final_1_reduced <- randomForest(
+  Hosteler ~ Transport_to_College + allowance_midpoint + UPI_Digital +
+             UPI_Mixed + total_midpoint + StressBoredom_Spending_1to5,
+  data       = train_m1,
+  mtry       = 3,
+  ntree      = 500,
+  importance = TRUE
+)
+
+rf_final_1_reduced
+```
+
+## 8f. Predictions on Test Data
+
+```{r}
+predicted_hosteler_class <- predict(rf_final_1, newdata = test_m1)
+# Class labels (Yes/No) from the full model; needed for the confusion matrix.
+
+predicted_hosteler_prob <- predict(rf_final_1, newdata = test_m1, type = "prob")
+# Probabilities from the full model.
+
+predicted_hosteler_class_reduced <- predict(rf_final_1_reduced, newdata = test_m1)
+# Class labels from the reduced model; needed for its confusion matrix.
+
+round(predicted_hosteler_prob, 2)
+```
+
+## 8g. Confusion Matrix
+
+```{r}
+# Row-wise accuracy: for each actual class, what % was correctly predicted?
+cm1 <- table(Actual = test_m1$Hosteler, Predicted = predicted_hosteler_class)
+
+round(prop.table(cm1, margin = 1) * 100, 2)
+```
+
+```{r}
+# Extracting Precision and Recall for Model 1 (Full)
+
+# Recall = correctly predicted Yes out of all actual Yes (row-wise)
+recall_1 <- round(prop.table(cm1, margin = 1)["Yes", "Yes"], 2)
+
+# Precision = correctly predicted Yes out of all predicted Yes (column-wise)
+precision_1 <- round(prop.table(cm1, margin = 2)["Yes", "Yes"], 2)
+
+recall_1
+precision_1
+```
+
+```{r}
+# Row-wise accuracy for reduced model
+cm1_reduced <- table(Actual = test_m1$Hosteler, Predicted = predicted_hosteler_class_reduced)
+round(prop.table(cm1_reduced, margin = 1) * 100, 2)
+```
+
+```{r}
+# Precision and Recall for reduced Model 1
+
+# Recall = correctly predicted Yes out of all actual Yes (row-wise)
+recall_1_red <- round(prop.table(cm1_reduced, margin = 1)["Yes", "Yes"], 2)
+
+# Precision = correctly predicted Yes out of all predicted Yes (column-wise)
+precision_1_red <- round(prop.table(cm1_reduced, margin = 2)["Yes", "Yes"], 2)
+
+recall_1_red
+precision_1_red
+```
+
+**How to read Precision and Recall:**
+
+-   **Precision:** Of all students the model predicted as hostelers, what proportion actually are hostelers? High precision means few false alarms; the model is not incorrectly labeling non hostelers as hostelers.
+-   **Recall:** Of all students who are actually hostelers, what proportion did the model correctly identify? High recall means few misses; the model is catching most real hostelers.
+
+## Analysis and Comparison of Full and Reduced Model 1, Using Precision and Recall
+
+**Full Model:** Recall of 0.70 means the model correctly identified 70% of actual hostelers, missing 30%. Precision of 0.84 means that of all students predicted as hostelers, 84% actually were hostelers: very few false alarms.
+
+**Reduced Model:** Recall dropped to 0.65, meaning the reduced model misses more actual hostelers than the full model. Precision remained nearly identical at 0.83, offering no meaningful advantage over the full model.
+
+**Comparison:** The full model is the stronger choice on both metrics. The reduced model catches fewer real hostelers (0.65 vs 0.70 recall) while offering virtually no precision gain (0.83 vs 0.84). Since recall is the more important metric here (missing a hosteler is more consequential than a false alarm), and the full model wins on recall without sacrificing precision, the full model is selected.
+
+# 9. Model 2: Ran Out of Money Classification
+
+**Goal:** Predict whether a student will run out of money (`Ran_Out_of_Money`), with week1_proportion as the key engineered feature. Logistic Regression and Random Forest are compared.
+
+## 9a. Preparing Data for Model 2
+
+```{r}
+train_m2 <- train_data %>% select(-Hosteler)
+test_m2  <- test_data  %>% select(-Hosteler)
+
+names(train_m2)
+```
+
+```{r}
+round(prop.table(table(train_m2$Ran_Out_of_Money)), 2)
+```
+
+## 9b. 5-Fold Stratified Repeated CV: Model Selection
+
+```{r}
+set.seed(041126)
+
+ctrl_2 <- trainControl(
+  method          = "repeatedcv",
+  number          = 5,
+  repeats         = 3,
+  classProbs      = TRUE,
+  summaryFunction = twoClassSummary,
+  verboseIter     = FALSE
+)
+```
+
+### Logistic Regression
+
+```{r}
+set.seed(041126)
+
+logit_cv_2 <- train(
+  Ran_Out_of_Money ~ .,
+  data      = train_m2,
+  method    = "glm",
+  family    = "binomial",
+  trControl = ctrl_2,
+  metric    = "ROC"
+)
+
+logit_cv_2
+```
+
+### Random Forest
+
+```{r}
+set.seed(041126)
+
+tune_grid_2 <- expand.grid(mtry = c(3, 5, 7, 9, 12, 15))
+
+rf_cv_2 <- train(
+  Ran_Out_of_Money ~ .,
+  data      = train_m2,
+  method    = "rf",
+  trControl = ctrl_2,
+  tuneGrid  = tune_grid_2,
+  ntree     = 500,
+  metric    = "ROC"
+)
+
+rf_cv_2
+```
+
+## 9c. Model Comparison: Logistic Regression vs Random Forest
+
+```{r}
+model_comparison_2 <- data.frame(
+  Model  = c("Logistic Regression", "Random Forest"),
+  CV_ROC = round(c(
+    max(logit_cv_2$results$ROC),
+    max(rf_cv_2$results$ROC)
+  ), 2)
+)
+
+model_comparison_2
+```
+
+The model with the higher CV ROC is selected as the final model for Model 2.
+
+## 9d. Final Model 2: Trained on Full Training Set
+
+```{r}
+set.seed(041126)
+
+rf_final_2 <- randomForest(
+  Ran_Out_of_Money ~ .,
+  data       = train_m2,
+  mtry       = 5,        # CV selected mtry = 5 (ROC = 0.8003)
+  ntree      = 500,
+  importance = TRUE
+)
+
+rf_final_2
+```
+
+**Note**
+
+**OOB Error:** The OOB (Out-Of-Bag) error estimates real-world error rate by testing each tree on the \~1/3 of training rows it never saw during training, Random Forest's built-in validation, no separate validation set required.
+
+```{r}
+varImpPlot(rf_final_2,
+           main  = "Variable Importance: Model 2 (Ran Out Classification)",
+           n.var = 10,
+           cex   = 0.7)
+```
+
+The key question from this importance plot: does week1_proportion rank among the top predictors? If it does, this validates the feature engineering hypothesis that front-loaded spending genuinely signals financial distress.
+
+## 9e. Reduced Model 2: Top Important Variables Only
+
+```{r}
+set.seed(041126)
+
+rf_final_2_reduced <- randomForest(
+  Ran_Out_of_Money ~ Fin_Stressed_Wk3 + week1_proportion + Borrows_from_Friends +
+                     Tracks_Expenses + allowance_midpoint +
+                     Spend_Grocery + total_midpoint,
+  data       = train_m2,
+  mtry       = 2,
+  ntree      = 500,
+  importance = TRUE
+)
+
+rf_final_2_reduced
+```
+
+## 9f. Predictions on Test Data
+
+```{r}
+predicted_ranout_class <- predict(rf_final_2, newdata = test_m2)
+# Class labels (Yes/No) from the full model; needed for the confusion matrix.
+
+predicted_ranout_prob  <- predict(rf_final_2, newdata = test_m2, type = "prob")
+# Probabilities from the full model.
+
+predicted_ranout_class_reduced <- predict(rf_final_2_reduced, newdata = test_m2)
+# Class labels from the reduced model; needed for its confusion matrix.
+
+round(predicted_ranout_prob, 2)
+```
+
+## 9g. Confusion Matrix
+
+```{r}
+# Row-wise accuracy: for each actual class, what % was correctly predicted?
+cm2 <- table(Actual = test_m2$Ran_Out_of_Money, Predicted = predicted_ranout_class)
+round(prop.table(cm2, margin = 1) * 100, 2)
+```
+
+```{r}
+# Extracting Precision and Recall for full Model 2
+
+# Recall = correctly predicted Yes out of all actual Yes (row-wise)
+recall_2 <- round(prop.table(cm2, margin = 1)["Yes", "Yes"], 2)
+
+# Precision = correctly predicted Yes out of all predicted Yes (column-wise)
+precision_2 <- round(prop.table(cm2, margin = 2)["Yes", "Yes"], 2)
+
+recall_2
+precision_2
+```
+
+```{r}
+# Row-wise accuracy for reduced model
+cm2_reduced <- table(Actual = test_m2$Ran_Out_of_Money, Predicted = predicted_ranout_class_reduced)
+round(prop.table(cm2_reduced, margin = 1) * 100, 2)
+```
+
+```{r}
+# Precision and Recall for reduced Model 2
+
+# Recall = correctly predicted Yes out of all actual Yes (row-wise)
+recall_2_red <- round(prop.table(cm2_reduced, margin = 1)["Yes", "Yes"], 2)
+
+# Precision = correctly predicted Yes out of all predicted Yes (column-wise)
+precision_2_red <- round(prop.table(cm2_reduced, margin = 2)["Yes", "Yes"], 2)
+
+recall_2_red
+precision_2_red
+```
+
+## Analysis and Comparison of Full and Reduced Model 2, Using Precision and Recall
+
+**Full Model:** The model correctly identified 78% of actual students who ran out of money (recall = 0.78), meaning 22% of at-risk students were missed. Precision of 0.72 indicates that when a student was flagged as likely to run out of money, the prediction was correct 72% of the time.
+
+**Reduced Model:** Trimming down to the 7 most important variables substantially improved recall to 0.83, meaning the reduced model catches 83% of at-risk students, 5 percentage points more than the full model. Precision fell to 0.66, meaning slightly more false alarms, but the gain in recall more than compensates for this trade-off.
+
+**Comparison:** The reduced model is the better choice for Model 2. Recall is the primary metric here, missing a student who will actually run out of money is more consequential than incorrectly flagging one who will not. The reduced model wins decisively on that basis (recall 0.83 vs 0.78), catching more at-risk students despite using fewer variables. The precision trade-off (0.72 → 0.66) is the acceptable cost.
+
+# 10. Results Analysis
+
+## Model 1: Hosteler Classification
+
+**Discussion:**
+
+Random Forest outperformed Logistic Regression in CV and was selected as the final model. The full model (mtry = 9, ntree = 500) achieved an OOB error rate of 18.27%. The reduced model (mtry = 3, 6 variables) achieved an OOB error rate of 16.35%; a lower OOB, but at the cost of meaningfully worse recall on the test set.
+
+Looking at the row-wise prop.table on the test set, the full model correctly classified 86.96% of actual Non Hostelers (No) and 69.57% of actual hostelers (Yes). The reduced model correctly classified 86.96% of non hostelers and 65.22% of hostelers: the reduced model performed no better on non hostelers and noticeably worse on hostelers.
+
+**Precision and Recall:**
+
+**Full model:** achieved **precision = 0.84** and **recall = 0.70**. When the model predicted "hosteler", it was right 84% of the time; it caught 70% of actual hostelers, missing 30%.
+
+**Reduced model:** achieved **precision = 0.83** and **recall = 0.65**. Both metrics declined relative to the full model; the reduced model catches fewer real hostelers and is marginally less precise.
+
+**The full model is the better choice for Model 1.** Recall dropped from 0.70 to 0.65 in the reduced model, meaning more actual hostelers are missed. The OOB error is lower for the reduced model (16.35% vs 18.27%), but the test set recall is the more reliable indicator of real-world performance, and the full model wins on that metric.
+
+**Critical Analysis:**
+
+The variable importance plot (MeanDecreaseAccuracy) shows Transport_to_College as the dominant predictor by a wide margin, which was expected: non hostelers almost universally spend on transport while hostelers do not. However, the second tier of predictors is more interesting. `allowance_midpoint`, `UPI_Digital`, `UPI_Mixed`, `StressBoredom_Spending_1to5`, and `total_midpoint` all contribute meaningfully. This tells us that beyond the obvious transport signal, behavioral patterns such as payment method, emotional spending, and spending volume do genuinely differentiate hostelers from non hostelers.
+
+One concern is that `Transport_to_College` is so strong a predictor that it is effectively a proxy rather than a behavioral inference. If a student simply marks "No" to transport, the model overwhelmingly predicts hosteler regardless of their other habits. This limits the depth of behavioral insight from Model 1.
+
+## Model 2: Ran Out of Money Classification
+
+**Discussion:**
+
+Random Forest again outperformed Logistic Regression and was selected as the final model. The full model (mtry = 5, ntree = 500) achieved an OOB error rate of 29.81%. The reduced model (mtry = 2, 7 variables) improved this to 20.19%, a meaningful drop of \~8 percentage points.
+
+Looking at the row-wise prop.table on the test set, the full model correctly classified 69.57% of students who did not run out (No) and 78.26% of students who did run out (Yes). The reduced model correctly classified 56.52% of students who did not run out (No) and 82.61% of students who did run out (Yes). The reduced model trades some accuracy on the No class for a substantially better catch rate on the Yes class, which is exactly the right trade-off for this problem.
+
+**Precision and Recall:**
+
+**Full model:** precision **= 0.72** and recall **= 0.78**.
+
+**Reduced model**: precision = **0.66** and recall = **0.83**
+
+The reduced model is the better choice for Model 2. Recall is the primary metric here, missing a student who will actually run out of money is more consequential than incorrectly flagging one who will not. The reduced model catches substantially more at-risk students (recall 0.83 vs 0.78) while the precision trade-off (0.72 → 0.66) is an acceptable cost. Unlike Model 1, where the full model was retained on the basis of higher recall, Model 2 presents the reverse: the reduced model outperforms the full model on the metric that matters most."
+
+**Critical Analysis:**
+
+The variable importance plot reveals the single most important finding of this project: `Fin_Stressed_Wk3` (feeling financially stressed by week 3) is the strongest predictor of running out of money by a significant margin, surpassing even `week1_proportion`. This makes intuitive sense: a student who is already stressed by week 3 is almost certainly on track to run out by month-end. It is also a self-reported early warning signal that could theoretically be used for real-time intervention.
+
+`week1_proportion` also ranks among the top predictors, confirming that the feature engineering hypothesis is validated: front-loaded spending in week 1 genuinely predicts financial distress. However, the boxplot of `week1_proportion` by `Ran_Out_of_Money` (EDA Section 7c) tells a more nuanced story: the distributions for Yes and No are surprisingly similar. The medians are nearly identical, with only slightly more spread in the "Yes" group. This suggests `week1_proportion` is a contributing signal but not a decisive separator on its own; it works in combination with other behavioral variables, not in isolation.
+
+# 11. Summary, Conclusions and New Findings
+
+## Summary
+
+1.  The dataset contains **150 responses** and **26 variables** from a primary student spending survey. After NA imputation with `na.roughfix()`, all 150 rows are retained for modeling.
+
+2.  The `week1_proportion` feature was engineered by converting ordinal spending ranges to numeric midpoints and computing their ratio: `week1_midpoint / total_midpoint`. This produces a value between 0 and 1 representing the fraction of monthly budget consumed in the first week.
+
+3.  The data was split **70% training / 30% testing** using `set.seed(041126)` with stratification on `Ran_Out_of_Money`. The test set contained 46 students. All EDA and cross-validation was conducted strictly on the training set to prevent data leakage.
+
+4.  **5-Fold Stratified Repeated CV** (K=5, repeated 3 times) was used for model selection and hyperparameter tuning. Random Forest outperformed Logistic Regression in CV for both models.
+
+5.  **Model 1 (Hosteler):** Full model OOB error 18.27% (mtry = 9); reduced model OOB error 16.35% (mtry = 3, 6 variables). **Full model selected** based on higher recall (0.70 vs 0.65). Precision: 0.84 (full) vs 0.83 (reduced).
+
+6.  **Model 2 (Ran Out):** Full model OOB error 29.81% (mtry = 5); reduced model OOB error 20.19% (mtry = 2, 7 variables). **Reduced model selected** based on higher recall (0.83 vs 0.78). Precision: 0.72 (full) vs 0.66 (reduced).
+
+## Conclusions and New Findings
+
+**1. Feeling financially stressed by week 3 is the single strongest predictor of running out of money.** `Fin_Stressed_Wk3` ranked first in both MeanDecreaseAccuracy and MeanDecreaseGini for Model 2, outperforming even `week1_proportion`. A student who self-reports financial stress by week 3 is, almost definitionally, on track to run out of money by month-end. This is the most practically actionable finding: week 3 stress is a real-time early warning signal.
+
+**2. week1_proportion validates the feature engineering hypothesis, but is not a decisive separator on its own.** The engineered feature ranks among the top predictors in Model 2, confirming it carries genuine predictive signal. However, the EDA boxplot shows nearly identical `week1_proportion` distributions for students who ran out and those who did not; the medians are nearly the same. This means `week1_proportion` works best in combination with emotional spending variables, not in isolation. It contributes, but does not dominate.
+
+**3. Model selection favored different complexity levels across the two problems.** For Model 1 (Hosteler), the full model (mtry = 9, OOB 18.27%) is the stronger choice: recall held at 0.70 versus 0.65 for the reduced model, meaning fewer actual hostelers were missed, while precision remained virtually identical (0.84 vs 0.83). Since recall is the more important metric and the full model wins on it without sacrificing precision, the full model is selected. For Model 2 (Ran Out), the picture reverses: the reduced model (7 variables, mtry = 2, OOB 20.19%) substantially outperformed the full model (OOB 29.81%) on the metric that matters most, improving recall from 0.78 to 0.83, catching more at-risk students despite using fewer variables, at a modest precision cost (0.72 → 0.66). The consistent finding across both models is that reduced OOB error does not automatically translate to better test-set recall, what matters is which variables are retained.
+
+**4. Transport_to_College is overwhelmingly dominant in Model 1, which limits behavioral depth.** While the model performs well, `Transport_to_College` is so strong a predictor that it functions as a near-direct proxy for hosteler status rather than a behavioral inference. The behavioral variables in the second tier (UPI payment method, stress spending, total spend midpoint, allowance) are genuinely informative, but the overall Model 1 prediction is largely a transport lookup.
+
+**5. Random Forest substantially outperformed Logistic Regression, validating the A2 to A3 upgrade.** The A2 logistic regression returned no statistically significant predictors (*all p \> 0.05)* with 47 rows. With 150 rows and Random Forest's ability to capture non-linear interactions between behavioral variables, both models produce meaningful predictions with reasonable accuracy. The Cross Validation model comparison formally demonstrates this improvement.
+
+**6. Class balance was near-perfect, making accuracy a reliable metric.** The training set had 53 No and 51 Yes for `Ran_Out_of_Money`, and 48 No and 56 Yes for Hosteler.
+
+## References
+
+Student Spending Behavior Survey, primary survey data collected via Google Forms, April 2026. 150 responses across student communities at Srishti Manipal Institute and other institutions.
+
+**Student Spending Behavior Survey Response Spreadsheet:** https://docs.google.com/spreadsheets/d/1cHULxngeoIaMRJVolml95tHZ8d_YLqj\_/edit?usp=sharing&ouid=103313389527284628400&rtpof=true&sd=true
+
+**Team Name:** Moneyball\
+**Members:** Soham Shankar Mandal, Supreeth S. Desai, Manasvi Jain
